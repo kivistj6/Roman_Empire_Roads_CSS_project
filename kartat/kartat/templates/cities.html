@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>City Analysis – Roman Roads</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex; height: 100vh; overflow: hidden;
+        }
+
+        /* ---- Sidebar ---- */
+        #sidebar {
+            width: 420px; flex-shrink: 0;
+            background: #1a1a2e; color: #e0e0e0;
+            display: flex; flex-direction: column;
+            box-shadow: 2px 0 12px rgba(0,0,0,.35);
+            z-index: 1000;
+        }
+
+        #sidebar-header {
+            padding: 18px 20px 14px;
+            border-bottom: 1px solid #2a2a4a;
+            flex-shrink: 0;
+        }
+
+        /* ---- Nav ---- */
+        .page-nav {
+            display: flex; gap: 6px; margin-bottom: 14px;
+        }
+        .nav-link {
+            flex: 1; text-align: center; padding: 7px 4px;
+            border-radius: 4px; font-size: .78rem; font-weight: 600;
+            text-decoration: none; color: #888;
+            border: 1px solid #333; transition: color .15s, border-color .15s;
+            text-transform: uppercase; letter-spacing: .5px;
+        }
+        .nav-link:hover { color: #e0e0e0; border-color: #666; }
+        .nav-link.active { color: #c9a84c; border-color: #c9a84c; }
+
+        #sidebar-header h1 {
+            font-size: 1.3rem; color: #c9a84c; margin-bottom: 3px;
+        }
+        #sidebar-header .subtitle {
+            font-size: .8rem; color: #888;
+        }
+
+        /* ---- Controls ---- */
+        #controls {
+            padding: 14px 20px;
+            border-bottom: 1px solid #2a2a4a;
+            flex-shrink: 0;
+        }
+        #controls label {
+            display: block; font-size: .78rem; font-weight: 600;
+            color: #aaa; text-transform: uppercase; letter-spacing: .5px;
+            margin-bottom: 6px;
+        }
+        .slider-row {
+            display: flex; align-items: center; gap: 10px;
+        }
+        #radius-slider {
+            flex: 1; accent-color: #c9a84c; cursor: pointer;
+        }
+        #radius-label {
+            font-size: .9rem; font-weight: 700; color: #c9a84c;
+            min-width: 52px; text-align: right;
+        }
+        #status {
+            margin-top: 10px; font-size: .75rem; color: #666; line-height: 1.5;
+        }
+        #status span { color: #c9a84c; font-weight: 600; }
+        .spinner {
+            display: none; margin: 10px auto 0; width: 24px; height: 24px;
+            border: 3px solid #333; border-top-color: #c9a84c;
+            border-radius: 50%; animation: spin .8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ---- Table ---- */
+        #table-wrap {
+            flex: 1; overflow-y: auto;
+            padding: 0;
+        }
+        table {
+            width: 100%; border-collapse: collapse;
+            font-size: .75rem;
+        }
+        thead {
+            position: sticky; top: 0; z-index: 2;
+            background: #16213e;
+        }
+        thead th {
+            padding: 8px 10px; text-align: left;
+            font-size: .7rem; font-weight: 700;
+            color: #aaa; text-transform: uppercase; letter-spacing: .4px;
+            border-bottom: 1px solid #2a2a4a;
+            cursor: pointer; user-select: none; white-space: nowrap;
+        }
+        thead th:hover { color: #e0e0e0; }
+        thead th .sort-arrow { margin-left: 4px; color: #c9a84c; }
+        tbody tr {
+            border-bottom: 1px solid #1e1e3a;
+            cursor: pointer; transition: background .1s;
+        }
+        tbody tr:hover { background: #1e1e3a; }
+        tbody tr.active { border-left: 3px solid #c9a84c; }
+        tbody td {
+            padding: 6px 10px; vertical-align: top; color: #ccc;
+        }
+        tbody td:last-child {
+            text-align: center; font-weight: 700;
+            font-size: .8rem;
+        }
+        .road-badge {
+            display: inline-block; padding: 2px 7px;
+            border-radius: 10px; font-size: .72rem;
+            font-weight: 700; color: #1a1a2e;
+        }
+        .badge-0    { background: #666; color: #ccc; }
+        .badge-low  { background: #7788bb; color: #fff; }
+        .badge-mid  { background: #c9a84c; }
+        .badge-high { background: #d4952a; }
+        .badge-top  { background: #b5421a; color: #fff; }
+
+        /* ---- Map ---- */
+        #map {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+    <div id="sidebar">
+        <div id="sidebar-header">
+            <nav class="page-nav">
+                <a class="nav-link" href="/">Roads Map</a>
+                <a class="nav-link active" href="/cities">City Analysis</a>
+            </nav>
+            <h1>City Road Connections</h1>
+            <p class="subtitle">Ancient cities by road connectivity</p>
+        </div>
+
+        <div id="controls">
+            <label for="radius-slider">City Radius</label>
+            <div class="slider-row">
+                <input id="radius-slider" type="range" min="1" max="50" value="10" step="1">
+                <span id="radius-label">10 km</span>
+            </div>
+            <div class="spinner" id="spinner"></div>
+            <div id="status"></div>
+        </div>
+
+        <div id="table-wrap">
+            <table id="city-table">
+                <thead>
+                    <tr>
+                        <th data-col="ancient">Ancient <span class="sort-arrow"></span></th>
+                        <th data-col="modern">Modern <span class="sort-arrow"></span></th>
+                        <th data-col="province">Province <span class="sort-arrow"></span></th>
+                        <th data-col="country">Country <span class="sort-arrow"></span></th>
+                        <th data-col="dates">Dates <span class="sort-arrow"></span></th>
+                        <th data-col="road_count">Roads <span class="sort-arrow">▼</span></th>
+                    </tr>
+                </thead>
+                <tbody id="city-tbody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // ---- Map setup ----
+        const map = L.map("map", { preferCanvas: true }).setView([41.9, 12.5], 5);
+
+        // Custom pane for city circles — sits above the default overlay pane (z 400)
+        map.createPane("citiesPane");
+        map.getPane("citiesPane").style.zIndex = 450;
+
+        L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+            attribution: '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://osm.org/copyright">OSM</a>',
+            maxZoom: 19,
+        }).addTo(map);
+
+        // ---- Road background layer (same bbox-based loading as main page) ----
+        let roadsLayer = null;
+        let roadsAbort = null;
+        let moveTimer = null;
+
+        const ROAD_COLORS = {
+            "Main Road": "#b5421a",
+            "Secondary Road": "#d4952a",
+        };
+
+        function roadStyle(feature) {
+            const t = feature.properties.Type || "";
+            return {
+                color: ROAD_COLORS[t] || "#888",
+                weight: t === "Main Road" ? 2 : 1.5,
+                opacity: 0.55,
+            };
+        }
+
+        async function loadRoads() {
+            if (roadsAbort) roadsAbort.abort();
+            roadsAbort = new AbortController();
+            const b = map.getBounds();
+            const bbox = `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`;
+            try {
+                const res = await fetch(`/api/roads?bbox=${bbox}`, { signal: roadsAbort.signal });
+                const geojson = await res.json();
+                if (roadsLayer) map.removeLayer(roadsLayer);
+                roadsLayer = L.geoJSON(geojson, { style: roadStyle }).addTo(map);
+            } catch (e) {
+                if (e.name !== "AbortError") console.warn("Roads load error:", e);
+            }
+        }
+
+        map.on("moveend", () => {
+            clearTimeout(moveTimer);
+            moveTimer = setTimeout(loadRoads, 300);
+        });
+
+        // ---- City circles layer ----
+        let cityLayer = L.layerGroup().addTo(map);
+        let cityData = [];
+        let activeRow = null;
+
+        function badgeClass(n) {
+            if (n === 0) return "badge-0";
+            if (n <= 2) return "badge-low";
+            if (n <= 5) return "badge-mid";
+            if (n <= 10) return "badge-high";
+            return "badge-top";
+        }
+
+        function circleColor(n) {
+            if (n === 0) return "#666";
+            if (n <= 2) return "#7788bb";
+            if (n <= 5) return "#c9a84c";
+            if (n <= 10) return "#d4952a";
+            return "#b5421a";
+        }
+
+        function formatDates(start, end) {
+            if (start == null && end == null) return "";
+            const fmt = y => (y < 0 ? Math.abs(y) + " BCE" : y + " CE");
+            if (start != null && end != null) return fmt(start) + " – " + fmt(end);
+            if (start != null) return fmt(start) + " –";
+            return "– " + fmt(end);
+        }
+
+        function drawCities(data, radiusKm) {
+            cityLayer.clearLayers();
+            const radiusM = radiusKm * 1000;
+
+            data.forEach((city, idx) => {
+                const color = circleColor(city.road_count);
+                const circle = L.circle([city.lat, city.lon], {
+                    radius: radiusM,
+                    color: color,
+                    fillColor: color,
+                    fillOpacity: 0.18,
+                    weight: 1.5,
+                    opacity: 0.7,
+                    pane: "citiesPane",
+                });
+
+                const name = city.ancient || city.modern || "(unknown)";
+                const dates = formatDates(city.start_date, city.end_date);
+                circle.bindPopup(
+                    `<div style="font-size:.82rem;line-height:1.6">` +
+                    `<strong>${name}</strong><br>` +
+                    (city.modern && city.modern !== city.ancient ? `Modern: ${city.modern}<br>` : "") +
+                    (city.province ? `Province: ${city.province}<br>` : "") +
+                    (dates ? `Dates: ${dates}<br>` : "") +
+                    `<strong>Road connections: ${city.road_count}</strong>` +
+                    `</div>`
+                );
+
+                circle.on("click", () => highlightRow(idx));
+                cityLayer.addLayer(circle);
+            });
+        }
+
+        // ---- Table rendering ----
+        let sortCol = "road_count";
+        let sortAsc = false;
+
+        function renderTable(data) {
+            const tbody = document.getElementById("city-tbody");
+            tbody.innerHTML = "";
+            const sorted = sortData(data);
+
+            sorted.forEach(([origIdx, city]) => {
+                const tr = document.createElement("tr");
+                tr.dataset.idx = origIdx;
+
+                const dates = formatDates(city.start_date, city.end_date);
+                tr.innerHTML =
+                    `<td>${city.ancient || ""}</td>` +
+                    `<td>${city.modern || ""}</td>` +
+                    `<td>${city.province || ""}</td>` +
+                    `<td>${city.country || ""}</td>` +
+                    `<td>${dates}</td>` +
+                    `<td><span class="road-badge ${badgeClass(city.road_count)}">${city.road_count}</span></td>`;
+
+                tr.addEventListener("click", () => {
+                    highlightRow(origIdx);
+                    map.setView([city.lat, city.lon], Math.max(map.getZoom(), 8), { animate: true });
+                });
+                tbody.appendChild(tr);
+            });
+            updateSortArrows();
+        }
+
+        function sortData(data) {
+            const indexed = data.map((c, i) => [i, c]);
+            indexed.sort(([, a], [, b]) => {
+                let va, vb;
+                if (sortCol === "road_count") { va = a.road_count; vb = b.road_count; }
+                else if (sortCol === "ancient") { va = a.ancient || ""; vb = b.ancient || ""; }
+                else if (sortCol === "modern") { va = a.modern || ""; vb = b.modern || ""; }
+                else if (sortCol === "province") { va = a.province || ""; vb = b.province || ""; }
+                else if (sortCol === "country") { va = a.country || ""; vb = b.country || ""; }
+                else if (sortCol === "dates") { va = a.start_date ?? 99999; vb = b.start_date ?? 99999; }
+                else { va = 0; vb = 0; }
+                if (va < vb) return sortAsc ? -1 : 1;
+                if (va > vb) return sortAsc ? 1 : -1;
+                return 0;
+            });
+            return indexed;
+        }
+
+        function updateSortArrows() {
+            document.querySelectorAll("thead th .sort-arrow").forEach(el => el.textContent = "");
+            const th = document.querySelector(`thead th[data-col="${sortCol}"] .sort-arrow`);
+            if (th) th.textContent = sortAsc ? "▲" : "▼";
+        }
+
+        document.querySelectorAll("thead th[data-col]").forEach(th => {
+            th.addEventListener("click", () => {
+                const col = th.dataset.col;
+                if (sortCol === col) {
+                    sortAsc = !sortAsc;
+                } else {
+                    sortCol = col;
+                    sortAsc = col !== "road_count";
+                }
+                renderTable(cityData);
+            });
+        });
+
+        function highlightRow(origIdx) {
+            if (activeRow) activeRow.classList.remove("active");
+            const tr = document.querySelector(`tbody tr[data-idx="${origIdx}"]`);
+            if (tr) {
+                tr.classList.add("active");
+                tr.scrollIntoView({ block: "nearest" });
+                activeRow = tr;
+            }
+        }
+
+        // ---- Load city data ----
+        let citiesAbort = null;
+
+        async function loadCities() {
+            const radius = document.getElementById("radius-slider").value;
+            document.getElementById("radius-label").textContent = radius + " km";
+
+            if (citiesAbort) citiesAbort.abort();
+            citiesAbort = new AbortController();
+
+            const spinner = document.getElementById("spinner");
+            spinner.style.display = "block";
+            document.getElementById("status").innerHTML = "";
+
+            try {
+                const res = await fetch(`/api/cities?radius=${radius}`, { signal: citiesAbort.signal });
+                cityData = await res.json();
+                drawCities(cityData, parseFloat(radius));
+                renderTable(cityData);
+                document.getElementById("status").innerHTML =
+                    `Showing <span>${cityData.length.toLocaleString()}</span> cities`;
+            } catch (e) {
+                if (e.name !== "AbortError") {
+                    document.getElementById("status").textContent = "Error loading cities: " + e.message;
+                }
+            } finally {
+                spinner.style.display = "none";
+            }
+        }
+
+        // ---- Radius slider ----
+        let sliderTimer = null;
+        document.getElementById("radius-slider").addEventListener("input", function () {
+            document.getElementById("radius-label").textContent = this.value + " km";
+            clearTimeout(sliderTimer);
+            sliderTimer = setTimeout(loadCities, 300);
+        });
+
+        // ---- Init ----
+        (async () => {
+            await Promise.all([loadRoads(), loadCities()]);
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roman Roads Map</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+
+        #sidebar {
+            position: fixed; top: 0; left: 0; bottom: 0;
+            width: 320px; background: #1a1a2e; color: #e0e0e0;
+            overflow-y: auto; z-index: 1000; padding: 20px;
+            box-shadow: 2px 0 12px rgba(0,0,0,.3);
+        }
+        #sidebar h1 {
+            font-size: 1.3rem; margin-bottom: 6px; color: #c9a84c;
+        }
+        #sidebar .subtitle {
+            font-size: .8rem; color: #888; margin-bottom: 18px;
+        }
+        #sidebar label {
+            display: block; font-size: .78rem; font-weight: 600;
+            margin: 12px 0 4px; color: #aaa; text-transform: uppercase;
+            letter-spacing: .5px;
+        }
+        #sidebar input, #sidebar select {
+            width: 100%; padding: 7px 10px; border: 1px solid #333;
+            border-radius: 4px; background: #16213e; color: #e0e0e0;
+            font-size: .85rem;
+        }
+        #sidebar input:focus, #sidebar select:focus {
+            outline: none; border-color: #c9a84c;
+        }
+        .date-row { display: flex; gap: 8px; }
+        .date-row > div { flex: 1; }
+
+        .nn-row {
+            display: flex; align-items: center; gap: 6px;
+            margin-top: 3px; font-size: .72rem; color: #777;
+        }
+        .nn-row input[type=checkbox] {
+            width: auto; accent-color: #c9a84c; cursor: pointer;
+        }
+        .nn-row label { margin: 0; font-size: .72rem; font-weight: 400;
+            text-transform: none; letter-spacing: 0; cursor: pointer; }
+
+        #apply-btn {
+            width: 100%; margin-top: 18px; padding: 10px;
+            background: #c9a84c; color: #1a1a2e; border: none;
+            border-radius: 4px; font-weight: 700; font-size: .9rem;
+            cursor: pointer; transition: background .2s;
+        }
+        #apply-btn:hover { background: #dbb95c; }
+
+        #reset-btn {
+            width: 100%; margin-top: 8px; padding: 8px;
+            background: transparent; color: #888; border: 1px solid #333;
+            border-radius: 4px; font-size: .8rem; cursor: pointer;
+        }
+        #reset-btn:hover { color: #e0e0e0; border-color: #666; }
+
+        #status {
+            margin-top: 14px; font-size: .75rem; color: #666;
+            line-height: 1.5;
+        }
+        #status span { color: #c9a84c; font-weight: 600; }
+
+        #map {
+            position: fixed; top: 0; left: 320px; right: 0; bottom: 0;
+        }
+
+        .spinner {
+            display: none; margin: 16px auto; width: 28px; height: 28px;
+            border: 3px solid #333; border-top-color: #c9a84c;
+            border-radius: 50%; animation: spin .8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .leaflet-popup-content-wrapper {
+            border-radius: 6px;
+        }
+        .road-popup { font-size: .82rem; line-height: 1.6; }
+        .road-popup strong { color: #333; }
+
+        .page-nav {
+            display: flex; gap: 6px; margin-bottom: 18px;
+        }
+        .nav-link {
+            flex: 1; text-align: center; padding: 7px 4px;
+            border-radius: 4px; font-size: .78rem; font-weight: 600;
+            text-decoration: none; color: #888;
+            border: 1px solid #333; transition: color .15s, border-color .15s;
+            text-transform: uppercase; letter-spacing: .5px;
+        }
+        .nav-link:hover { color: #e0e0e0; border-color: #666; }
+        .nav-link.active { color: #c9a84c; border-color: #c9a84c; }
+    </style>
+</head>
+<body>
+    <div id="sidebar">
+        <nav class="page-nav">
+            <a class="nav-link active" href="/">Roads Map</a>
+            <a class="nav-link" href="/cities">City Analysis</a>
+        </nav>
+        <h1>Itinere Romanae</h1>
+        <p class="subtitle">Ancient Roman Road Network</p>
+
+        <label for="f-name">Road Name</label>
+        <input id="f-name" type="text" placeholder="Search by name…">
+        <div class="nn-row"><input type="checkbox" id="nn-name"><label for="nn-name">Only with name</label></div>
+
+        <label for="f-type">Road Type</label>
+        <select id="f-type">
+            <option value="">All Types</option>
+        </select>
+
+        <label for="f-bibliograp">Bibliography</label>
+        <input id="f-bibliograp" type="text" list="dl-bibliograp" placeholder="Search bibliography…">
+        <datalist id="dl-bibliograp"></datalist>
+        <div class="nn-row"><input type="checkbox" id="nn-bibliograp"><label for="nn-bibliograp">Only with bibliography</label></div>
+
+        <label for="f-cons">Construction Period</label>
+        <input id="f-cons" type="text" list="dl-cons" placeholder="Search period…">
+        <datalist id="dl-cons"></datalist>
+        <div class="nn-row"><input type="checkbox" id="nn-cons"><label for="nn-cons">Only with construction period</label></div>
+
+        <label for="f-itinerary">Itinerary</label>
+        <input id="f-itinerary" type="text" list="dl-itinerary" placeholder="Search itinerary…">
+        <datalist id="dl-itinerary"></datalist>
+        <div class="nn-row"><input type="checkbox" id="nn-itinerary"><label for="nn-itinerary">Only with itinerary</label></div>
+
+        <label>Date Range (year, negative = BCE)</label>
+        <div class="date-row">
+            <div>
+                <input id="f-date-from" type="number" placeholder="From">
+            </div>
+            <div>
+                <input id="f-date-to" type="number" placeholder="To">
+            </div>
+        </div>
+        <div class="nn-row"><input type="checkbox" id="nn-dates"><label for="nn-dates">Only with known dates</label></div>
+
+        <button id="apply-btn">Apply Filters</button>
+        <button id="reset-btn">Reset</button>
+
+        <div class="spinner" id="spinner"></div>
+
+        <div id="status"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // ---- Map setup ----
+        const map = L.map("map", { preferCanvas: true }).setView([41.9, 12.5], 5);
+
+        L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+            attribution: '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://osm.org/copyright">OSM</a>',
+            maxZoom: 19,
+        }).addTo(map);
+
+        let roadsLayer = null;
+        let loadAbort = null;   // AbortController for in-flight requests
+
+        const ROAD_COLORS = {
+            "Main Road": "#b5421a",
+            "Secondary Road": "#d4952a",
+        };
+
+        function roadStyle(feature) {
+            const t = feature.properties.Type || "";
+            return {
+                color: ROAD_COLORS[t] || "#888",
+                weight: t === "Main Road" ? 2.5 : 1.5,
+                opacity: 0.8,
+            };
+        }
+
+        function popupContent(props) {
+            const rows = [
+                ["Name", props.Name],
+                ["Type", props.Type],
+                ["Bibliography", props.Bibliograp],
+                ["Construction", props.Cons_per_e],
+                ["Itinerary", props.Itinerary],
+                ["Segment", props.Segment_s],
+                ["Date range", formatDateRange(props.Lower_Date, props.Upper_Date)],
+                ["Avg slope", props.Avg_Slope != null ? props.Avg_Slope.toFixed(2) + "°" : null],
+            ];
+            return '<div class="road-popup">' +
+                rows
+                    .filter(([, v]) => v != null && v !== "" && v !== "9999")
+                    .map(([k, v]) => `<strong>${k}:</strong> ${v}`)
+                    .join("<br>") +
+                "</div>";
+        }
+
+        function formatDateRange(lower, upper) {
+            if (lower == null || upper == null || lower === 9999 || upper === 9999) return null;
+            const fmt = (y) => (y < 0 ? Math.abs(y) + " BCE" : y + " CE");
+            return fmt(lower) + " – " + fmt(upper);
+        }
+
+        function showRoads(geojson) {
+            if (roadsLayer) map.removeLayer(roadsLayer);
+            roadsLayer = L.geoJSON(geojson, {
+                style: roadStyle,
+                onEachFeature: (feature, layer) => {
+                    layer.bindPopup(() => popupContent(feature.properties));
+                },
+            }).addTo(map);
+        }
+
+        // ---- Filters ----
+        const $ = (id) => document.getElementById(id);
+
+        async function loadFilterOptions() {
+            const res = await fetch("/api/filter-options");
+            const opts = await res.json();
+
+            const typeSel = $("f-type");
+            (opts.Type || []).forEach((v) => {
+                const o = document.createElement("option");
+                o.value = v; o.textContent = v;
+                typeSel.appendChild(o);
+            });
+
+            fillDatalist("dl-bibliograp", opts.Bibliograp || []);
+            fillDatalist("dl-cons", opts.Cons_per_e || []);
+            fillDatalist("dl-itinerary", opts.Itinerary || []);
+        }
+
+        function fillDatalist(id, values) {
+            const dl = $(id);
+            values.forEach((v) => {
+                const o = document.createElement("option");
+                o.value = v;
+                dl.appendChild(o);
+            });
+        }
+
+        function getBboxParam() {
+            const b = map.getBounds();
+            return `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`;
+        }
+
+        function buildQuery() {
+            const params = new URLSearchParams();
+            const name = $("f-name").value.trim();
+            const type = $("f-type").value;
+            const bib = $("f-bibliograp").value.trim();
+            const cons = $("f-cons").value.trim();
+            const itin = $("f-itinerary").value.trim();
+            const dateFrom = $("f-date-from").value.trim();
+            const dateTo = $("f-date-to").value.trim();
+
+            if (name) params.set("name", name);
+            if (type) params.set("type", type);
+            if (bib) params.set("bibliograp", bib);
+            if (cons) params.set("cons_per", cons);
+            if (itin) params.set("itinerary", itin);
+            if (dateFrom) params.set("date_from", dateFrom);
+            if (dateTo) params.set("date_to", dateTo);
+
+            // Not-null checkboxes
+            const nn = [];
+            if ($("nn-name").checked) nn.push("name");
+            if ($("nn-bibliograp").checked) nn.push("bibliograp");
+            if ($("nn-cons").checked) nn.push("cons_per");
+            if ($("nn-itinerary").checked) nn.push("itinerary");
+            if ($("nn-dates").checked) nn.push("dates");
+            if (nn.length) params.set("not_null", nn.join(","));
+
+            // Always include bbox
+            params.set("bbox", getBboxParam());
+            return params.toString();
+        }
+
+        async function applyFilters() {
+            // Cancel any in-flight request
+            if (loadAbort) loadAbort.abort();
+            loadAbort = new AbortController();
+
+            const spinner = $("spinner");
+            spinner.style.display = "block";
+
+            const q = buildQuery();
+            const url = "/api/roads?" + q;
+
+            try {
+                const res = await fetch(url, { signal: loadAbort.signal });
+                const geojson = await res.json();
+                showRoads(geojson);
+                $("status").innerHTML =
+                    `Showing <span>${geojson.features.length.toLocaleString()}</span> road segments in view`;
+            } catch (err) {
+                if (err.name === "AbortError") return; // superseded
+                $("status").textContent = "Error loading data: " + err.message;
+            } finally {
+                spinner.style.display = "none";
+            }
+        }
+
+        function resetFilters() {
+            $("f-name").value = "";
+            $("f-type").value = "";
+            $("f-bibliograp").value = "";
+            $("f-cons").value = "";
+            $("f-itinerary").value = "";
+            $("f-date-from").value = "";
+            $("f-date-to").value = "";
+            document.querySelectorAll('#sidebar input[type=checkbox]').forEach(cb => cb.checked = false);
+            applyFilters();
+        }
+
+        $("apply-btn").addEventListener("click", applyFilters);
+        $("reset-btn").addEventListener("click", resetFilters);
+
+        document.querySelectorAll("#sidebar input").forEach((el) => {
+            el.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") applyFilters();
+            });
+        });
+
+        // ---- Reload roads when the viewport changes ----
+        let moveTimer = null;
+        map.on("moveend", () => {
+            clearTimeout(moveTimer);
+            moveTimer = setTimeout(applyFilters, 300);
+        });
+
+        // ---- Init ----
+        (async () => {
+            await loadFilterOptions();
+            await applyFilters();
+        })();
+    </script>
+</body>
+</html>
