@@ -361,6 +361,18 @@ def _bbox_overlaps(feat_bbox, view_bbox):
         return False
     return True
 
+# ---------------------------------------------------------------------------
+# Centrality measures
+# ---------------------------------------------------------------------------
+
+def compute_betweenness():
+    return nx.betweenness_centrality(ROAD_GRAPH, normalized=True)
+
+def compute_closeness():
+    return nx.closeness_centrality(ROAD_GRAPH)
+
+def compute_eigenvector():
+    return nx.eigenvector_centrality(ROAD_GRAPH, max_iter=1000)
 
 # ---------------------------------------------------------------------------
 # Routes
@@ -521,6 +533,34 @@ def graph_stats():
             "connected_components": nx.number_connected_components(ROAD_GRAPH),
         }
     )
+
+@app.route("/api/graph/centrality")
+def graph_centrality():
+    sample_nodes = list(ROAD_GRAPH.nodes())[:20000]
+    subgraph = ROAD_GRAPH.subgraph(sample_nodes)
+
+    bet = nx.betweenness_centrality(subgraph)
+    clo = nx.closeness_centrality(subgraph)
+    eig = nx.eigenvector_centrality(subgraph, max_iter=500)
+
+    def top_n(d):
+        return sorted(d.items(), key=lambda x: x[1], reverse=True)[:20]
+
+    return jsonify({
+        "betweenness": top_n(bet),
+        "closeness": top_n(clo),
+        "eigenvector": top_n(eig),
+    })
+
+@app.route("/api/graph/degree")
+def graph_degree():
+    deg = dict(ROAD_GRAPH.degree())
+
+    top = sorted(deg.items(), key=lambda x: x[1], reverse=True)[:20]
+
+    return jsonify({
+        "degree": top
+    })
 
 
 def _precompute_cities(radius_km: float) -> None:
