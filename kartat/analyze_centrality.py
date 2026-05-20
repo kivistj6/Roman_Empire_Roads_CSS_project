@@ -10,6 +10,12 @@ Usage:
     python analyze_centrality.py --betweenness-k 1000   # betweenness sample size (speed vs accuracy)
     python analyze_centrality.py --draw-map yes
     python analyze_centrality.py --csv results.csv      # save results to CSV
+
+Scoring strategy:
+    Centrality is computed on individual road junctions (nodes). Results are then
+    aggregated to city level: for each named city the MAX score across all junctions
+    within --radius km is used, so every city appears exactly once. Unnamed junctions
+    are spatially deduplicated (greedy NMS at --radius km) before being included.
 """
 
 import argparse
@@ -58,6 +64,58 @@ def nearest_city(lon, lat, cities, radius_km):
     return (best_name, best_dist) if best_name else (None, None)
 
 
+def aggregate_scores_by_city(scores, cities, radius_km, unnamed_nms_km=30.0):
+    """
+    Aggregate node-level centrality scores to city level.
+
+    For each named city, keeps only the single highest-scoring junction within
+    radius_km (max aggregation).  This ensures every city appears exactly once
+    regardless of how many road junctions happen to be near it.
+
+    Unnamed junctions (outside all city radii) are spatially deduplicated via
+    greedy NMS at unnamed_nms_km so each geographic cluster contributes at most
+    one unnamed entry.
+
+    Returns a list of dicts sorted by score descending:
+        {"city", "score", "lon", "lat", "dist_km"}
+    """
+    city_best = {}   # city_name -> {score, lon, lat, dist_km}
+    unnamed   = []   # {score, lon, lat}
+
+    for node, score in scores.items():
+        lon, lat = node
+        city_name, dist_km = nearest_city(lon, lat, cities, radius_km)
+        if city_name:
+            prev = city_best.get(city_name)
+            if prev is None or score > prev["score"]:
+                city_best[city_name] = {"score": score, "lon": lon,
+                                        "lat": lat, "dist_km": dist_km}
+        else:
+            unnamed.append({"score": score, "lon": lon, "lat": lat})
+
+    # Spatially deduplicate unnamed nodes via greedy NMS
+    unnamed.sort(key=lambda x: x["score"], reverse=True)
+    kept_unnamed = []
+    for node in unnamed:
+        if not any(
+            haversine_km(node["lat"], node["lon"], k["lat"], k["lon"]) <= unnamed_nms_km
+            for k in kept_unnamed
+        ):
+            kept_unnamed.append(node)
+
+    result = []
+    for name, info in city_best.items():
+        result.append({"city": name, "score": info["score"],
+                        "lon": info["lon"], "lat": info["lat"],
+                        "dist_km": info["dist_km"]})
+    for n in kept_unnamed:
+        result.append({"city": None, "score": n["score"],
+                        "lon": n["lon"], "lat": n["lat"], "dist_km": None})
+
+    result.sort(key=lambda x: x["score"], reverse=True)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Data loading
 # ---------------------------------------------------------------------------
@@ -100,6 +158,7 @@ def load_cities():
         print("  WARNING: coordinate columns not found", flush=True)
         wb.close()
         return []
+    duplicates_skipped = 0
     for row in ws.iter_rows(min_row=2, values_only=True):
         try:
             lon = float(row[lon_idx])
@@ -107,9 +166,15 @@ def load_cities():
         except (TypeError, ValueError):
             continue
         name = row[col["Ancient Toponym"]] if "Ancient Toponym" in col else None
-        cities.append({"name": name or "(unnamed)", "lon": lon, "lat": lat})
+        name = name or "(unnamed)"
+        # Skip if a city with the same name already exists within 30 km
+        if any(c["name"] == name and haversine_km(lat, lon, c["lat"], c["lon"]) <= 30.0
+               for c in cities):
+            duplicates_skipped += 1
+            continue
+        cities.append({"name": name, "lon": lon, "lat": lat})
     wb.close()
-    print(f"  {len(cities):,} cities loaded", flush=True)
+    print(f"  {len(cities):,} cities loaded  ({duplicates_skipped} near-duplicate(s) skipped)", flush=True)
     return cities
 
 
@@ -330,6 +395,7 @@ def main():
     )
     parser.add_argument("--top",            type=int,   default=20,           help="Top N nodes to show per measure")
     parser.add_argument("--radius",         type=float, default=10.0,         help="City match radius in km")
+    parser.add_argument("--unnamed-nms",    type=float, default=30.0,         help="NMS radius in km for unnamed junction deduplication")
     parser.add_argument("--measure",        type=str,   default="all",        help="Measure to compute: all | degree | betweenness | closeness | eigenvector")
     parser.add_argument("--betweenness-k",  type=int,   default=500,          help="Sample size for betweenness approximation (higher = more accurate but slower)")
     parser.add_argument("--road-type",      type=str,   default=None,         help="'Main Road' | 'Secondary Road' | None for all")
@@ -352,19 +418,23 @@ def main():
         print(f"\n--- {measure.upper()} ---", flush=True)
         scores = compute_centrality(lcc, measure, betweenness_k=args.betweenness_k)
 
-        top_nodes = sorted(scores.items(), key=lambda x: x[1], reverse=True)[: args.top]
+        print("  Aggregating scores by city (max per city) …", flush=True)
+        city_entries = aggregate_scores_by_city(scores, cities, args.radius,
+                                                unnamed_nms_km=args.unnamed_nms)
+        named_count  = sum(1 for e in city_entries if e["city"])
+        print(f"  {named_count} named cities  |  "
+              f"{len(city_entries) - named_count} unnamed clusters", flush=True)
+        top_entries = city_entries[: args.top]
 
         rows = []
-        for rank, (node, score) in enumerate(top_nodes, start=1):
-            lon, lat = node
-            city_name, dist_km = nearest_city(lon, lat, cities, args.radius)
+        for rank, entry in enumerate(top_entries, start=1):
             rows.append({
                 "rank":    rank,
-                "score":   score,
-                "lon":     lon,
-                "lat":     lat,
-                "city":    city_name,
-                "dist_km": dist_km,
+                "score":   entry["score"],
+                "lon":     entry["lon"],
+                "lat":     entry["lat"],
+                "city":    entry["city"],
+                "dist_km": entry["dist_km"],
             })
 
         print_table(rows, measure)

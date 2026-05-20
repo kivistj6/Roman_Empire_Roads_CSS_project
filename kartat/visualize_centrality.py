@@ -10,6 +10,7 @@ Usage:
 
 import argparse
 import csv
+import math
 from pathlib import Path
 from collections import defaultdict
 
@@ -37,17 +38,60 @@ MEASURE_LABELS = {
 
 HIGHLIGHT_CITY = "Roma"
 
+DEDUP_RADIUS_KM = 10.0
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    R = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi    = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2)**2
+    return R * 2 * math.asin(math.sqrt(a))
+
 
 def load_csv(path: Path) -> dict:
-    """Return {measure: [(label, score), ...]} — only rows with a real city name."""
+    """
+    Return {measure: [(label, score), ...]}.
+    Rows whose city name already appears within DEDUP_RADIUS_KM of an
+    earlier row (same measure) are skipped as near-duplicates.
+    Remaining unnamed nodes are labelled 'N/A #n'.
+    """
     data = defaultdict(list)
+    # Track (city_name, lat, lon) of already-accepted rows per measure
+    seen = defaultdict(list)   # measure -> [(city, lat, lon)]
+    na_counts = defaultdict(int)
+
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            city = row["city"].strip()
+            measure = row["measure"]
+            city    = row["city"].strip()
+            try:
+                lon = float(row["lon"])
+                lat = float(row["lat"])
+            except (KeyError, ValueError):
+                lon = lat = None
+
+            # Near-duplicate check: skip if same city name exists within 10 km
+            if city and lon is not None:
+                if any(
+                    s_city == city and
+                    _haversine_km(lat, lon, s_lat, s_lon) <= DEDUP_RADIUS_KM
+                    for s_city, s_lat, s_lon in seen[measure]
+                ):
+                    continue
+
+            if lon is not None:
+                seen[measure].append((city, lat, lon))
+
             if not city:
-                continue  # skip unnamed nodes
-            data[row["measure"]].append((city, float(row["score"]), row["rank"]))
+                na_counts[measure] += 1
+                label = f"N/A #{na_counts[measure]}"
+            else:
+                label = city
+
+            data[measure].append((label, float(row["score"]), row["rank"]))
     return data
 
 
@@ -59,7 +103,7 @@ def plot_measure(ax, rows, measure, top_n, color):
     scores = [r[1] for r in subset]
 
     bar_colors = [
-        "#c9a84c" if HIGHLIGHT_CITY.lower() in lbl.lower() else color
+        "#c9a84c" if lbl.lower() == HIGHLIGHT_CITY.lower() else color
         for lbl in labels
     ]
 
@@ -79,33 +123,35 @@ def plot_measure(ax, rows, measure, top_n, color):
     ax.set_xlim(0, max(scores) * 1.15)
 
 
-def make_figure(data, top_n, output_path):
-    measures = ["degree", "betweenness", "closeness", "eigenvector"]
-    fig, axes = plt.subplots(2, 2, figsize=(16, 12), facecolor="#faf8f4")
+def make_figure_single(data, measure, top_n, output_path):
+    """Save one bar-chart image for a single centrality measure."""
+    rows = data.get(measure, [])
+    color = MEASURE_COLORS[measure]
+
+    fig, ax = plt.subplots(figsize=(10, 7), facecolor="#faf8f4")
     fig.patch.set_facecolor("#faf8f4")
+    ax.set_facecolor("#faf8f4")
 
-    for ax, measure in zip(axes.flat, measures):
-        ax.set_facecolor("#faf8f4")
-        rows = data.get(measure, [])
-        if not rows:
-            ax.text(0.5, 0.5, f"No data for {measure}", ha="center", va="center")
-            continue
-        plot_measure(ax, rows, measure, top_n, MEASURE_COLORS[measure])
+    if not rows:
+        ax.text(0.5, 0.5, f"No data for {measure}", ha="center", va="center",
+                fontsize=13, color="#666")
+    else:
+        plot_measure(ax, rows, measure, top_n, color)
 
-    # Legend for Roma highlight
+    # Legend
     roma_patch  = mpatches.Patch(color="#c9a84c", label="Roma")
-    other_patch = mpatches.Patch(color="#888", label="Other city / unnamed node")
+    other_patch = mpatches.Patch(color="#888",    label="Other city / unnamed node")
     fig.legend(handles=[roma_patch, other_patch],
                loc="lower center", ncol=2, fontsize=9,
                framealpha=0.7, bbox_to_anchor=(0.5, 0.01))
 
-    fig.suptitle("Roman Road Network — Centrality Analysis", fontsize=14,
-                 fontweight="bold", y=0.98, color="#1a1a2e")
-    fig.text(0.5, 0.955,
+    fig.suptitle("Roman Road Network — Centrality Analysis", fontsize=13,
+                 fontweight="bold", y=0.97, color="#1a1a2e")
+    fig.text(0.5, 0.925,
              "Top nodes per measure. Gold bar = Roma. Unnamed nodes shown as coordinates.",
              ha="center", fontsize=8, color="#666")
 
-    plt.tight_layout(rect=[0, 0.05, 1, 0.95])
+    plt.tight_layout(rect=[0, 0.06, 1, 0.91])
     plt.savefig(output_path, format="jpeg", dpi=180, bbox_inches="tight")
     plt.close()
     print(f"Figure saved → {output_path}", flush=True)
@@ -127,8 +173,9 @@ def main():
     print(f"Loading {csv_path} …", flush=True)
     data = load_csv(csv_path)
 
-    output_path = BASE / "centrality_barcharts.jpg"
-    make_figure(data, args.top, output_path)
+    for measure in ["degree", "betweenness", "closeness", "eigenvector"]:
+        output_path = BASE / f"centrality_{measure}_chart.jpg"
+        make_figure_single(data, measure, args.top, output_path)
 
 
 if __name__ == "__main__":
